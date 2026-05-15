@@ -1,0 +1,58 @@
+import torch
+import torch.nn as nn
+import torchaudio.transforms as T
+
+
+#definizione del modulo che permette di trattare tutti gli spettrogrammi contemporaneamente cioè su stesso istante temporale (allineamento con vettori posizionali)
+class MRMFFeatureExtractor(nn.Module):
+        #definizione delle dimensioni delle finestre per l'applicazione dei diversi filtri all'audio
+        def __init__(self, sample_rate=32000, embed_dim=768, window_size=[512,1024,2048],n_mels=128):
+                super(MRMFFeatureExtractor, self).__init__()
+                #inizializzaione dei parametri
+                self.window_size = window_size
+                self.embed_dim = embed_dim
+                self.n_mels = n_mels
+
+                #definizione della transformata di Fourier a finestre di dimensione diversa per estrarre caratteristiche a diverse scale temporali
+                self.spectrogram=nn.ModuleList([T.Spectrogram(n_fft=ws, hop_length=ws//2) for ws in window_size])
+                #definizione del modulo per estrarre i Mel Spectrograms per ciascuna risoluzione in base anche al periodo temporale (STFT) e alla frequenza (n_mels) per ottenere un numero fisso di bande di frequenza per ciascun patch
+                self.mel_spectrogram=T.MelSpectrogram(sample_rate=sample_rate, n_fft=max(window_size), hop_length=max(window_size)//2, n_mels=n_mels)
+                
+                #proiettiamo ogni patch alla dimensione per introdurlo all'embeddign relativo
+                self.proj=nn.Linear(n_mels*len(window_size), embed_dim) 
+                
+                #configurazione parametri per ottenere un vettore posizionale a 3D per ciascun patch
+                self.pe_time=nn.Parameter(torch.zeros(1,100,embed_dim))
+                self.pe_freq=nn.Parameter(torch.zeros(1,n_mels,embed_dim))
+
+                self.pe_res=nn.Parameter(torch.zeros(1,len(window_size),embed_dim))
+
+        def forward(self, x):
+                x_mr=[]
+                #prende ciascun filtro e lo applica al segnale audio in ingresso
+                for spec in self.spectrogram:
+                        s=spec(x)
+                        if s.shape[-1] != x_mr[0].shape[-1] if x_mr else False:
+                         s=torch.nn.functional.interpolate(s.unsqueeze(1), size=(s.shape[-2], x_mr[0].shape[-1])).squeeze(1)
+                        x_mr.append(s)
+
+                #applicazione filtro mel per ciascun spettrogramma ottenuto e concatenazione dei risultati per ottenere un unico vettore di caratteristiche per ciascun patch
+                x_mel=[self.mel_spectrogram(s) for s in x_mr]
+
+                #combina tutti i filtri in uno stack 
+                x_mrmf=torch.stack(x_mr+x_mel, dim=1)
+
+                #proiezione del vettore di caratteristiche per ciascun patrch di ciascuna risoluzione alla dimensione dell'embedding
+                B,K2,F,T_dim=x_mrmf.shape
+                x_mrmf=x_mrmf.permute(0,3,1,2).reshape(B,T_dim*K2,F)
+                embeddings=self.proj(x_mrmf)
+
+                #aggiunta dei vettori posizionali per tempo, frequenza e risoluzione
+                pe_time=self.pe_time[:,:T_dim,:]
+                pe_freq=self.pe_freq[:,:F,:]        
+                pe_res=self.pe_res[:,:K2,:]
+                #aggiunta di un ulteriore embedding posizionale che combina le informazioni di tempo, frequenza e risoluzione per ciascun patch per ogni risoluzione
+                embeddings=embeddings+pe_time.repeat(1,1,self.embed_dim)+pe_freq.repeat(1,T_dim,1)+pe_res.repeat(1,T_dim,1)
+
+
+                return embeddings
