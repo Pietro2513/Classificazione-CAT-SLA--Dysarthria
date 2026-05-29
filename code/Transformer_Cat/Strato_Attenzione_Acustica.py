@@ -64,7 +64,7 @@ class AcousticAttention(nn.Module):
 
 
 class AcousticAttentionBlock(nn.Module):
-    """ Blocco Transformer completo come da Figura 1 del paper """ [cite: 45]
+    """ Blocco Transformer completo come da Figura 1 del paper """ 
     def __init__(self, embed_dim=768, num_heads=12, mlp_ratio=4.0, dropout=0.1):
         super(AcousticAttentionBlock, self).__init__()
         self.ln1 = nn.LayerNorm(embed_dim)
