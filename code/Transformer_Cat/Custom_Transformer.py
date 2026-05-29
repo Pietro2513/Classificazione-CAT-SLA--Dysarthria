@@ -31,10 +31,8 @@ class CustomTransformer(nn.Module):
         # Input x: onde sonore grezze (Batch, Campioni)
         
         # Estrazione embedding e lo spettrogramma target originale (grazie alla modifica nel Passo 1)
-        features, x_target = self.mrmf(x) 
+        features, x_target, T_dim = self.mrmf(x) 
         
-        # Calcoliamo dinamicamente T_dim
-        T_dim = features.shape[1] // self.K2
         
         # Passaggio attraverso i blocchi di Attenzione Acustica [cite: 86]
         for block in self.blocks:
