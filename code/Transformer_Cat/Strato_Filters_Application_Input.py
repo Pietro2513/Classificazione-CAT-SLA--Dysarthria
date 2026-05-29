@@ -87,4 +87,4 @@ class MRMFFeatureExtractor(nn.Module):
         # Reshape finale: appiattiamo la griglia bidimensionale (Tempo * Risoluzioni) in una sequenza lineare di token per il Transformer
         embeddings = embeddings.reshape(B, T_dim * K2, self.embed_dim)
 
-        return embeddings
+        return embeddings,x_mrmf
