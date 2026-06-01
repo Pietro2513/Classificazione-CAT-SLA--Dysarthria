@@ -6,7 +6,7 @@ import torchaudio.transforms as T
 # cioè sullo stesso istante temporale (allineamento con vettori posizionali)
 class MRMFFeatureExtractor(nn.Module):
     # Definizione delle dimensioni delle finestre per l'applicazione dei diversi filtri all'audio
-    def __init__(self, sample_rate=32000, embed_dim=768, window_size=[512, 1024, 2048], n_mels=128):
+    def __init__(self, sample_rate=32000, embed_dim=768, window_size=[1024, 2048, 4096], n_mels=64):
         super(MRMFFeatureExtractor, self).__init__()
         # Inizializzazione dei parametri
         self.window_size = window_size
@@ -88,4 +88,4 @@ class MRMFFeatureExtractor(nn.Module):
         embeddings = embeddings.reshape(B, T_dim * K2, self.embed_dim)
 
         
-        return embeddings, x_mrmf, T_dim,x_mrmf
+        return embeddings, x_mrmf, T_dim

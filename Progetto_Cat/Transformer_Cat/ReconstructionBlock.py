@@ -3,12 +3,13 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class ReconstructionBlock(nn.Module):
-    def __init__(self, embed_dim=768, n_mels=128, K2=6):
+    def __init__(self, embed_dim=768, n_mels=64, K2=6):
         super(ReconstructionBlock, self).__init__()
         self.K2 = K2
         self.n_mels = n_mels
         
-        # 1. MLP interno al blocco di ricostruzione [cite: 48]
+        # 1. MLP interno al blocco di ricostruzione per mappare le feature latenti (Z) in una rappresentazione intermedia
+        # più adatta alla ricostruzione dello spettrogramma
         self.mlp = nn.Sequential(
             nn.Linear(embed_dim, embed_dim),
             nn.GELU(),
@@ -24,18 +25,18 @@ class ReconstructionBlock(nn.Module):
         # z shape: (B, T_dim * K2, embed_dim)
         B, Seq_Len, E = z.shape
         
-        # --- Applica Reshape + MLP --- [cite: 52, 53]
+        # Applica Reshape + MLP 
         h = z.reshape(B * Seq_Len, E)
         h = self.mlp(h)  # Output: (B * T_dim * K2, n_mels)
         
-        # --- Applica secondo Reshape per tornare a una griglia 2D --- [cite: 52]
+        # Applica secondo Reshape per tornare a una griglia 2D 
         # Torniamo prima a (B, T_dim, K2, n_mels)
         h = h.view(B, T_dim, self.K2, self.n_mels)
         # Permutiamo in (B, K2, n_mels, T_dim) per dare la forma corretta alle Convoluzioni 2D
         # K2 (6 canali) diventa la dimensione dei canali di input per la Conv2d
         h = h.permute(0, 2, 3, 1).contiguous()
         
-        # --- Doppia Convoluzione 2D ---
+        #Doppia Convoluzione 2D per affinare la struttura dello spettrogramma ricostruito
         h = self.act(self.conv1(h))
         reconstructed_X = self.conv2(h)  # Output shape: (B, K2, n_mels, T_dim)
         
@@ -68,7 +69,6 @@ class CausalLoss(nn.Module):
         
         # Usiamo Cross Entropy per allineare i campioni positivi (stessa classe) 
         # e spingere via i negativi (classi diverse), pulendo il segnale dal rumore ambientale
-        # Nota: azzeriamo l'auto-confronto sulla diagonale per stabilità numerica
         diag_mask = 1.0 - torch.eye(B, device=z.device)
         masked_similarity = similarity_matrix * diag_mask
         

@@ -1,18 +1,18 @@
 import torch
 import torch.nn as nn
-from Strato_Filters_Application_Input import MRMFFeatureExtractor
-from Strato_Attenzione_Acustica import AcousticAttentionBlock
-from Strato_Modulo_Causale import ReconstructionBlock
+from .Strato_Filters_Application_Input import MRMFFeatureExtractor
+from .Strato_Attenzione_Acustica import AcousticAttentionBlock
+from .ReconstructionBlock import ReconstructionBlock
 
 class CustomTransformer(nn.Module):
-    def __init__(self, num_classes, depth=2, embed_dim=768, num_heads=12, n_mels=128):
+    def __init__(self, num_classes, depth=2, embed_dim=768, num_heads=12, n_mels=64):
         super(CustomTransformer, self).__init__()
         self.embed_dim = embed_dim
         self.n_mels = n_mels
         self.K2 = 6 # 3 risoluzioni STFT + 3 Mel
         
         # 1. Modulo di estrazione caratteristiche MRMF [cite: 9]
-        self.mrmf = MRMFFeatureExtractor(sample_rate=32000, embed_dim=embed_dim, window_size=[512,1024,2048], n_mels=n_mels)
+        self.mrmf = MRMFFeatureExtractor(sample_rate=32000, embed_dim=embed_dim, window_size=[1024, 2048, 4096], n_mels=n_mels)
         
         # 2. Stack di blocchi di Attenzione Acustica [cite: 45]
         self.blocks = nn.ModuleList([
@@ -49,10 +49,7 @@ class CustomTransformer(nn.Module):
         logits = self.classifier(out_pooled)
         
         # Se siamo in fase di addestramento, eseguiamo la ricostruzione causale 
-        if self.training:
-            reconstructed_X = self.reconstruction_block(z_latent, T_dim)
+        reconstructed_X = self.reconstruction_block(z_latent, T_dim)
             # Restituiamo tutto il necessario per calcolare le loss composte del paper CAT 
-            return logits, reconstructed_X, x_target, z_latent
-        
-        # In fase di valutazione (eval) restituiamo solo i logits per velocità
-        return logits
+        return logits, reconstructed_X, x_target, z_latent
+     
