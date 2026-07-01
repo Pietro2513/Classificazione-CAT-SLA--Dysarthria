@@ -6,7 +6,7 @@ import torchaudio.transforms as T
 # cioè sullo stesso istante temporale (allineamento con vettori posizionali)
 class MRMFFeatureExtractor(nn.Module):
     # Definizione delle dimensioni delle finestre per l'applicazione dei diversi filtri all'audio
-    def __init__(self, sample_rate=32000, embed_dim=768, window_size=[1024, 2048, 4096], n_mels=64):
+    def __init__(self, sample_rate=32000, embed_dim=768, window_size=[1024, 2048, 4096], n_mels=128):
         super(MRMFFeatureExtractor, self).__init__()
         # Inizializzazione dei parametri
         self.window_size = window_size
@@ -28,6 +28,8 @@ class MRMFFeatureExtractor(nn.Module):
         # Proiettiamo la dimensione delle frequenze (n_mels) alla dimensione dell'embedding del Transformer
         self.proj = nn.Linear(n_mels, embed_dim) 
         
+        #si tagliano altri silenzi introdotti che potrebbero distogliere la magnitudo della frequenza
+        self.to_db = T.AmplitudeToDB(stype='power', top_db=80.0)
         # Configurazione parametri per ottenere i vettori posizionali 3D tramite broadcasting pulito
         self.pe_time = nn.Parameter(torch.zeros(1, 2000, 1, embed_dim)) # Supporta fino a 2000 frame temporali
         self.pe_res = nn.Parameter(torch.zeros(1, 1, self.K2, embed_dim))
@@ -44,6 +46,10 @@ class MRMFFeatureExtractor(nn.Module):
         for spec, mel_spec in zip(self.spectrogram, self.mel_spectrogram):
             s_lin = spec(x)     # Formato: [B, F_lineare, T_i]
             s_m = mel_spec(x)   # Formato: [B, n_mels, T_i]
+
+            s_lin = self.to_db(s_lin + 1e-7)
+            s_m = self.to_db(s_m + 1e-7)
+
             x_mr.append(s_lin)
             x_mel.append(s_m)
 

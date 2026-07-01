@@ -11,20 +11,20 @@ class CustomTransformer(nn.Module):
         self.n_mels = n_mels
         self.K2 = 6 # 3 risoluzioni STFT + 3 Mel
         
-        # 1. Modulo di estrazione caratteristiche MRMF [cite: 9]
+        #Modulo di estrazione caratteristiche MRMF 
         self.mrmf = MRMFFeatureExtractor(sample_rate=32000, embed_dim=embed_dim, window_size=[1024, 2048, 4096], n_mels=n_mels)
         
-        # 2. Stack di blocchi di Attenzione Acustica [cite: 45]
+        #Stack di blocchi di Attenzione Acustica
         self.blocks = nn.ModuleList([
             AcousticAttentionBlock(embed_dim=embed_dim, num_heads=num_heads)
             for _ in range(depth)
         ])
         
-        # 3. Classificatore Finale (Pooling della sequenza + Linear layer) [cite: 57]
+        #Classificatore Finale (Pooling della sequenza + Linear layer)
         self.ln = nn.LayerNorm(embed_dim)
         self.classifier = nn.Linear(embed_dim, num_classes)
         
-        # Blocco di Ricostruzione Causale [cite: 53]
+        # Blocco di Ricostruzione Causale
         self.reconstruction_block = ReconstructionBlock(embed_dim=embed_dim, n_mels=n_mels, K2=self.K2)
 
     def forward(self, x):
@@ -34,7 +34,7 @@ class CustomTransformer(nn.Module):
         features, x_target, T_dim = self.mrmf(x) 
         
         
-        # Passaggio attraverso i blocchi di Attenzione Acustica [cite: 86]
+        # Passaggio attraverso i blocchi di Attenzione Acustica 
         for block in self.blocks:
             features = block(features, T_dim, K_res=3)
             
@@ -45,7 +45,7 @@ class CustomTransformer(nn.Module):
         features_norm = self.ln(features)
         out_pooled = features_norm.mean(dim=1)
         
-        # Verdetto finale delle classi (Logits per la Cross Entropy) [cite: 57]
+        # Verdetto finale delle classi (Logits per la Cross Entropy) 
         logits = self.classifier(out_pooled)
         
         # Se siamo in fase di addestramento, eseguiamo la ricostruzione causale 
