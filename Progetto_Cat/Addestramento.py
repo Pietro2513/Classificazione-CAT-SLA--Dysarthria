@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import Dataset, DataLoader, Subset
 from sklearn.model_selection import StratifiedGroupKFold
@@ -14,11 +15,30 @@ from Transformer_Cat.Custom_Transformer import CustomTransformer
 from Transformer_Cat.ReconstructionBlock import CausalLoss
 
 
+LOSS_ALPHA = 1.0
+LOSS_BETA = 0.01
+LOSS_GAMMA = 0.01
+
+
+def _stable_reconstruction_loss(reconstructed_x, target_x):
+    recon = reconstructed_x.float()
+    target = target_x.float()
+
+    recon = torch.nan_to_num(recon, nan=0.0, posinf=0.0, neginf=0.0)
+    target = torch.nan_to_num(target, nan=0.0, posinf=0.0, neginf=0.0)
+
+    recon = (recon - recon.mean()) / (recon.std(unbiased=False) + 1e-6)
+    target = (target - target.mean()) / (target.std(unbiased=False) + 1e-6)
+
+    return F.mse_loss(recon, target)
+
+
 class EarlyStopping:
     def __init__(self, patience=5, min_delta=1e-4, checkpoint_path='best_cat_model.pt'):
         self.patience = patience
         self.min_delta = min_delta
         self.checkpoint_path = checkpoint_path
+        os.makedirs(os.path.dirname(os.path.abspath(checkpoint_path)), exist_ok=True)
         self.counter = 0
         self.best_loss = float('inf')
         self.early_stop = False
@@ -28,11 +48,14 @@ class EarlyStopping:
             print(f"Nuovo miglior loss rilevato: {val_loss:.4f} (precedente: {self.best_loss:.4f}). Salvataggio checkpoint...")
             self.best_loss = val_loss
             self.counter = 0
+            checkpoint_path = os.path.abspath(self.checkpoint_path)
+            os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
             torch.save({
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'best_loss': self.best_loss
-            }, self.checkpoint_path)
+            }, checkpoint_path)
+            print(f"Checkpoint salvato in: {checkpoint_path}")
         else:
             self.counter += 1
             if self.counter >= self.patience:
@@ -116,10 +139,9 @@ class VOCALSAudioDataset(Dataset):
 
 
 def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal, scaler, device, accumulation_steps=1, use_amp=False):
-    """Training stabile per debug: disattiva AMP e isola la loss di classificazione."""
+    """Training con classificazione + reconstruction loss + causal loss attive."""
     model.train()
-    criterion_recon = nn.MSELoss()
-    alpha, beta, gamma = 1.0, 0.0, 0.0
+    alpha, beta, gamma = LOSS_ALPHA, LOSS_BETA, LOSS_GAMMA
     running_loss = 0.0
     correct_preds = 0
     total_samples = 0
@@ -141,15 +163,21 @@ def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal,
 
         loss_cls = criterion_cls(logits, labels)
 
+        x_target_aligned = x_target.permute(0, 2, 3, 1).contiguous()
+        loss_recon = _stable_reconstruction_loss(reconstructed_X, x_target_aligned)
+        loss_causal = loss_fn_causal(z_latent, logits, labels)
+
         if batch_idx == 0:
             try:
                 print(f"\nDEBUG LABELS -> Valori unici nel batch: {torch.unique(labels)} | Tipo: {labels.dtype}")
-                print(f"Loss Classificazione Pura: {loss_cls.item():.6f}")
+                print(f"Loss Classificazione: {loss_cls.item():.6f}")
+                print(f"Loss Ricostruzione: {loss_recon.item():.6f}")
+                print(f"Loss Causale: {loss_causal.item():.6f}")
                 print(f"I Logit sono congelati? {logits[0].detach().cpu().numpy()}\n---")
             except Exception:
                 pass
 
-        total_loss = alpha * loss_cls
+        total_loss = alpha * loss_cls + beta * loss_recon + gamma * loss_causal
 
         if torch.isnan(total_loss) or torch.isinf(total_loss):
             print(f"Invalid total_loss at batch {batch_idx}, skipping")
@@ -172,10 +200,9 @@ def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal,
 
 def validate(model, dataloader, loss_fn_causal, device):
     model.eval()
-    criterion_recon = nn.MSELoss()
     criterion_cls_val = nn.CrossEntropyLoss()
 
-    alpha, beta, gamma = 1.0, 0.0, 0.0
+    alpha, beta, gamma = LOSS_ALPHA, LOSS_BETA, LOSS_GAMMA
     val_loss = 0.0
     all_preds = []
     all_labels = []
@@ -206,7 +233,7 @@ def validate(model, dataloader, loss_fn_causal, device):
                 logits = logits.view(labels.shape[0], -1)
 
             loss_cls = criterion_cls_val(logits, labels)
-            loss_recon = criterion_recon(reconstructed_X, x_target.permute(0, 2, 3, 1).contiguous()) if beta > 0 else torch.tensor(0.0, device=device)
+            loss_recon = _stable_reconstruction_loss(reconstructed_X, x_target.permute(0, 2, 3, 1).contiguous()) if beta > 0 else torch.tensor(0.0, device=device)
             loss_causal = loss_fn_causal(z_latent, logits, labels) if gamma > 0 else torch.tensor(0.0, device=device)
             total_loss = alpha * loss_cls + beta * loss_recon + gamma * loss_causal
 
@@ -293,7 +320,11 @@ def main():
         scaler = None
         optimizer = optim.AdamW(model.parameters(), lr=1e-5, weight_decay=0.01)
 
-        checkpoint_name = f'best_cat_model_fold_{fold + 1}.pt'
+        checkpoint_dir = os.path.join(base_dir, 'checkpoints')
+        os.makedirs(checkpoint_dir, exist_ok=True)
+        checkpoint_name = os.path.join(checkpoint_dir, f'best_cat_model_fold_{fold + 1}.pt')
+        checkpoint_name = os.path.abspath(checkpoint_name)
+        print(f"Fold {fold + 1}: checkpoint previsto in {checkpoint_name}")
         early_stopping = EarlyStopping(patience=5, checkpoint_path=checkpoint_name)
         scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=2)
 
