@@ -1,4 +1,4 @@
 1 PROVA CON tutte le loss incorporate
 loss media globale = 0.6324 (+/- 0.0372)
 accuracy media globale = 67.82% (+/- 1.94%)
-f1-score medio globale = 80.23% (+/- 0.0372)
+f1-score medio globale = 80.23% (+/- 0.87%)
