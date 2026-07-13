@@ -354,7 +354,7 @@ def main():
         val_loader = DataLoader(val_sub, batch_size=4, shuffle=False, pin_memory=True, num_workers=2)
 
         #metrica di valutazitone della classificazione e misura di errore
-        criterion_cls>_transformer = criterion_cls
+        criterion_cls_transformer = criterion_cls
 
         model = CustomTransformer(num_classes=5, depth=2, embed_dim=768, num_heads=12, n_mels=64).to(device)
         #loss modello casuale che monitora quanto sono differenti le ricostruzioni degli audio in relazione alle rappresentazioni latenti prodotte dal modello
@@ -378,7 +378,7 @@ def main():
 
         for epoch in range(max_epochs):
             train_loss, train_acc = train_one_epoch(
-                model, train_loader, optimizer, criterion_cls, loss_fn_causal, scaler, device,
+                model, train_loader, optimizer, criterion_cls_transformer, loss_fn_causal, scaler, device,
                 accumulation_steps=1, use_amp=False
             )
             val_loss, val_acc, val_f1,val_acc_p, val_f1_p = validate(model, val_loader, loss_fn_causal, device,val_idx,full_dataset)
