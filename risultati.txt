@@ -2,3 +2,13 @@
 loss media globale = 0.6324 (+/- 0.0372)
 accuracy media globale = 67.82% (+/- 1.94%)
 f1-score medio globale = 80.23% (+/- 0.87%)
+
+
+ RISULTATI FINALI CROSS-VALIDATION SU CLASSIFICAZIONE MULTICLASSE
+Loss media globale:         1.3492 (+/- 0.0702)
+Accuratezza media globale:  37.42% (+/- 6.92%)
+F1-Score medio globale:     25.21% (+/- 7.78%)
+
+#aggregazione metriche classificazione per paziente
+Accuratezza media globale (Paziente):41.83% (+/- 10.22%)
+F1-Score medio globale (Paziente):   25.34% (+/- 9.12%)
