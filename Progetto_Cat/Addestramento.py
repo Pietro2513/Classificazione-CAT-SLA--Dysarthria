@@ -17,7 +17,7 @@ from Transformer_Cat.ReconstructionBlock import CausalLoss
 
 LOSS_ALPHA = 1.0
 LOSS_BETA = 0.01
-LOSS_GAMMA = 0.01
+LOSS_GAMMA = 0.05 #forza a separare quanto meglio geometricamente i vari cluster
 
 
 def _stable_reconstruction_loss(reconstructed_x, target_x):
@@ -32,7 +32,7 @@ def _stable_reconstruction_loss(reconstructed_x, target_x):
 
     return F.mse_loss(recon, target)
 
-
+#salvataggio della migliore versione del modello valutata in base ai cambiamenti delle loss e metriche
 class EarlyStopping:
     def __init__(self, patience=5, min_delta=1e-4, checkpoint_path='best_cat_model.pt'):
         self.patience = patience
@@ -61,7 +61,7 @@ class EarlyStopping:
             if self.counter >= self.patience:
                 self.early_stop = True
 
-
+#preparazione dei dati grezzi e recupero informazioni utili dal dataset personalizzato per organizzare audio in base all'id paziente e alla label di classificazione multiclasse reale
 class VOCALSAudioDataset(Dataset):
     def __init__(self, csv_path, audio_root_dir, sample_rate=32000, duration_sec=7.0):
         self.audio_root_dir = audio_root_dir
@@ -147,7 +147,7 @@ def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal,
     total_samples = 0
 
     optimizer.zero_grad(set_to_none=True)
-
+    #divisione in batch e calcolo dei risultati provienenti dai vari strati del modello per confrontari i risultati inferiti con i dati reali
     for batch_idx, (audio, labels) in enumerate(dataloader):
         audio = audio.to(device, non_blocking=True).to(torch.float32)
         labels = labels.to(device, dtype=torch.long, non_blocking=True)
@@ -160,7 +160,7 @@ def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal,
             print(f"Skipping training batch {batch_idx} due to NaN/Inf in logits")
             optimizer.zero_grad(set_to_none=True)
             continue
-
+        #calcolo perdita di classificazione in base alle importanze assunte dal modello in relazione alle varie classi e alle etichette target reali 
         loss_cls = criterion_cls(logits, labels)
 
         x_target_aligned = x_target.permute(0, 2, 3, 1).contiguous()
@@ -198,7 +198,7 @@ def train_one_epoch(model, dataloader, optimizer, criterion_cls, loss_fn_causal,
     return (running_loss / total_samples) if total_samples > 0 else 0.0, (correct_preds / total_samples) if total_samples > 0 else 0.0
 
 
-def validate(model, dataloader, loss_fn_causal, device):
+def validate(model, dataloader, loss_fn_causal, device,subset_indices,full_dataset):
     model.eval()
     criterion_cls_val = nn.CrossEntropyLoss()
 
@@ -208,6 +208,8 @@ def validate(model, dataloader, loss_fn_causal, device):
     all_labels = []
     first_batch = True
 
+    #recupero degli id dei pazienti nel validation per aggregare le metriche di tutti gli audio relativi
+    val_patient_ids = [full_dataset.patient_groups[idx] for idx in subset_indices]
     with torch.no_grad():
         for audio, labels in dataloader:
             audio = audio.to(device, non_blocking=True).to(torch.float32)
@@ -247,9 +249,37 @@ def validate(model, dataloader, loss_fn_causal, device):
     all_labels = np.array(all_labels)
 
     accuracy = np.mean(all_preds == all_labels) if len(all_labels) > 0 else 0.0
-    f1 = f1_score(all_labels, all_preds, average='binary', zero_division=0) if len(all_labels) > 0 else 0.0
+    f1 = f1_score(all_labels, all_preds, average='macro', zero_division=0) if len(all_labels) > 0 else 0.0
 
-    return (val_loss / len(all_labels)) if len(all_labels) > 0 else float('inf'), accuracy, f1
+    
+    #recupero di tutti gli audio già classificati di un paziente per ottenere una media delle metriche di performance di classificazione multiclasse
+    patient_results = {}
+    for idx, p_id in enumerate(val_patient_ids):
+        if p_id not in patient_results:
+            patient_results[p_id] = {'preds': [], 'label': all_labels[idx]}
+        patient_results[p_id]['preds'].append(all_preds[idx])
+
+    patient_preds = []
+    patient_labels = []
+
+
+    #procedura tecnica di selezione classe finale per voto di maggioranza in base alla classificazione indipendente eseguita
+    for p_id, data in patient_results.items():
+        voti = data['preds']
+        # Calcolo del voto di maggioranza (la classe predetta più frequente tra gli audio del paziente)
+        predizione_finale_paziente = max(set(voti), key=voti.count)
+        
+        patient_preds.append(predizione_finale_paziente)
+        patient_labels.append(data['label'])
+
+    patient_preds = np.array(patient_preds)
+    patient_labels = np.array(patient_labels)
+
+    #calcolo metriche in relazione alle classi target reali di ciascun paziente in base alle singole predizioni aggregate (voto maggioranza) sui vari audio correlati
+    accuracy_patient = np.mean(patient_preds == patient_labels)
+    f1_patient = f1_score(patient_labels, patient_preds, average='macro', zero_division=0)
+
+    return (val_loss / len(all_labels)) if len(all_labels) > 0 else float('inf'), accuracy, f1,accuracy_patient,f1_patient
 
 
 def main():
@@ -293,10 +323,21 @@ def main():
     fold_losses = []
     fold_accuracies = []
     fold_f1_scores = []
+    fold_accuracies_patient = []
+    fold_f1_scores_patient = []
+
+    #salvataggio distribuzione reale classi in base al calcolo degli audio totali per attività vocale dei vari pazienti
+    contatori = torch.tensor([408.0, 424.0, 248.0, 104.0, 40.0], device=device)
+    # Calcolo dell'inverso delle frequenze
+    pesi_classi = 1.0 / contatori
+    pesi_classi = pesi_classi / pesi_classi.sum() * 5.0 
+
+    #aggiunta importanza per classificazioni errate su classi con minor numero di pazienti
+    criterion_cls = nn.CrossEntropyLoss(weight=pesi_classi)
 
     print(f"Dataset caricato correttamente: {len(full_dataset)} campioni audio totali trovati.")
     print(f"Inizio Stratified Group {n_splits}-Fold Cross-Validation...")
-
+    #suddivisione convalida incrociata per set di training e test mappando gli audio dei pazienti in modo bilanciato e univoco
     for fold, (train_idx, val_idx) in enumerate(sgkf.split(np.zeros(len(full_dataset)), audio_labels, groups=audio_groups)):
         print(f"\n===== FOLD {fold + 1}/{n_splits} =====")
 
@@ -312,14 +353,17 @@ def main():
         train_loader = DataLoader(train_sub, batch_size=4, shuffle=True, pin_memory=True, num_workers=2)
         val_loader = DataLoader(val_sub, batch_size=4, shuffle=False, pin_memory=True, num_workers=2)
 
-        criterion_cls = nn.CrossEntropyLoss()
+        #metrica di valutazitone della classificazione e misura di errore
+        criterion_cls_transformer = criterion_cls
 
-        model = CustomTransformer(num_classes=2, depth=2, embed_dim=768, num_heads=12, n_mels=64).to(device)
+        model = CustomTransformer(num_classes=5, depth=2, embed_dim=768, num_heads=12, n_mels=64).to(device)
+        #loss modello casuale che monitora quanto sono differenti le ricostruzioni degli audio in relazione alle rappresentazioni latenti prodotte dal modello
         loss_fn_causal = CausalLoss(embed_dim=768).to(device)
 
         scaler = None
         optimizer = optim.AdamW(model.parameters(), lr=1e-5, weight_decay=0.01)
 
+        #salvataggio dei diversi checkpoint per ciascun fold di addestramento con salvataggio di tutte le informazioni necessarie
         checkpoint_dir = os.path.join(base_dir, 'checkpoints')
         os.makedirs(checkpoint_dir, exist_ok=True)
         checkpoint_name = os.path.join(checkpoint_dir, f'best_cat_model_fold_{fold + 1}.pt')
@@ -334,20 +378,26 @@ def main():
 
         for epoch in range(max_epochs):
             train_loss, train_acc = train_one_epoch(
-                model, train_loader, optimizer, criterion_cls, loss_fn_causal, scaler, device,
+                model, train_loader, optimizer, criterion_cls_transformer, loss_fn_causal, scaler, device,
                 accumulation_steps=1, use_amp=False
             )
-            val_loss, val_acc, val_f1 = validate(model, val_loader, loss_fn_causal, device)
+            val_loss, val_acc, val_f1,val_acc_p, val_f1_p = validate(model, val_loader, loss_fn_causal, device,val_idx,full_dataset)
 
             print(f"Epoca {epoch+1:02d} | Train Loss: {train_loss:.4f} (Acc: {train_acc*100:.1f}%) | "
-                  f"Val Loss: {val_loss:.4f} (Acc: {val_acc*100:.1f}% - F1: {val_f1*100:.1f}%)")
+                  f"Val Loss: {val_loss:.4f}") 
+            print(f"Risultati metriche singole classificazioni:   Acc={val_acc*100:.1f}% - F1-Macro={val_f1*100:.1f}%")
+            print(f"Risultati metriche classificazioni pazienti accorpate: Acc={val_acc_p*100:.1f}% - F1-Macro={val_f1_p*100:.1f}%")
 
             scheduler.step(val_loss)
             early_stopping(val_loss, model, optimizer)
 
-            if val_acc > best_acc_in_fold:
+            #aggiornamenti delle metriche in relazione alla valutazione sulla f1-score macro calcolata sulla base delle singole classificazioni
+            #aggiornamento migliore versione modello più accurata
+            if val_f1 > best_f1_in_fold:
                 best_acc_in_fold = val_acc
                 best_f1_in_fold = val_f1
+                best_acc_pat = val_acc_p
+                best_f1_pat = val_f1_p
 
             if early_stopping.early_stop:
                 print(f"Early Stopping attivato al Fold {fold + 1}, Epoca {epoch + 1}.")
@@ -361,20 +411,23 @@ def main():
         fold_losses.append(best_loss_val)
         fold_accuracies.append(best_acc_in_fold)
         fold_f1_scores.append(best_f1_in_fold)
+        fold_accuracies_patient.append(best_acc_pat)
+        fold_f1_scores_patient.append(best_f1_pat)
 
         print(f"Fold {fold + 1} completato. Miglior Loss: {early_stopping.best_loss:.4f} | "
-              f"Max Acc: {best_acc_in_fold*100:.2f}% | Max F1: {best_f1_in_fold*100:.2f}%")
+              f"Max Acc: {best_f1_in_fold*100:.2f}% | Max F1: {best_f1_pat*100:.2f}%")
 
         del model, optimizer, loss_fn_causal, scaler
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    print(f"\n===== REPORT FINALE CROSS-VALIDATION =====")
+    print(f"\n RISULTATI FINALI CROSS-VALIDATION")
     print(f"Loss media globale:         {np.nanmean(fold_losses):.4f} (+/- {np.nanstd(fold_losses):.4f})")
     print(f"Accuratezza media globale:  {np.mean(fold_accuracies)*100:.2f}% (+/- {np.std(fold_accuracies)*100:.2f}%)")
     print(f"F1-Score medio globale:     {np.mean(fold_f1_scores)*100:.2f}% (+/- {np.std(fold_f1_scores)*100:.2f}%)")
-
+    print(f"Accuratezza media globale (Paziente):{np.mean(fold_accuracies_patient)*100:.2f}% (+/- {np.std(fold_accuracies_patient)*100:.2f}%)")
+    print(f"F1-Score medio globale (Paziente):   {np.mean(fold_f1_scores_patient)*100:.2f}% (+/- {np.std(fold_f1_scores_patient)*100:.2f}%)")
 
 if __name__ == "__main__":
     main()
