@@ -5,6 +5,7 @@ Pipeline di Deep Learning e Audio Signal Processing per la classificazione autom
 ---
 
 **Dataset**
+---
 
 Il progetto utilizza il dataset pubblico **VOC-ALS** (`dataset/VOC-ALS.xlsx - VOC-ALS_Data.csv`), composto da **1.224 registrazioni vocali** raccolte da **153 soggetti** (102 pazienti affetti da SLA e 51 controlli sani), con **8 prove vocali** per individuo:
 
@@ -17,7 +18,7 @@ Il task è formulato come **classificazione multiclasse su 5 stadi clinici** def
 ---
 
 **Pipeline e Metodologia**
-
+---
 1. Pre-elaborazione audio ed esplorazione iniziale
 - Rimozione automatica dei silenzi iniziali e finali tramite `librosa.effects.trim` (`top_db=20`) e salvataggio del corpus normalizzato in `code/Vocali_trimmed/` con SoundFile.
 - Generazione di spettrogrammi STFT e Mel (128 bande, scala dB) organizzati per categoria vocale in `spettrogrammi/`.
@@ -42,7 +43,7 @@ Il task è formulato come **classificazione multiclasse su 5 stadi clinici** def
 ---
 
 **Risultati Sperimentali**
-
+---
 Confronto tra la configurazione baseline (**Prova 1**) e la configurazione con pesatura delle classi (**Prova 2**):
 
 | Metrica | Prova 1 (Baseline) | Prova 2 (Class Weighting) | Variazione |
@@ -58,7 +59,7 @@ L'introduzione della pesatura inversa delle classi aumenta la loss media (per ef
 ---
 
 **Tecnologie utilizzate**
-
+---
 | Area | Tecnologie |
 | :--- | :--- |
 | **Linguaggio** | Python |
