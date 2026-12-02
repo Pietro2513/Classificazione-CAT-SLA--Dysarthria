@@ -1,9 +1,10 @@
 **Causal Audio Transformer (CAT) per la Valutazione della SLA Bulbare**
 
-Pipeline di Deep Learning e Audio Signal Processing per la classificazione automatica del grado di disartria nella Sclerosi Laterale Amiotrofica (SLA) a esordio bulbare, basata sull'adattamento dell'architettura **Causal Audio Transformer (CAT)** applicata al dataset clinico **VOC-ALS**.
+Pipeline di Deep Learning e Audio Signal Processing per la classificazione automatica del grado di disartria nella Sclerosi Laterale Amiotrofica (SLA) localizzata a livello bulbare, basata sull'adattamento dell'architettura **Causal Audio Transformer (CAT)** applicata al dataset clinico **VOC-ALS**.
 
+---
 
-Dataset
+**Dataset**
 
 Il progetto utilizza il dataset pubblico **VOC-ALS** (`dataset/VOC-ALS.xlsx - VOC-ALS_Data.csv`), composto da **1.224 registrazioni vocali** raccolte da **153 soggetti** (102 pazienti affetti da SLA e 51 controlli sani), con **8 prove vocali** per individuo:
 
@@ -13,14 +14,13 @@ Il progetto utilizza il dataset pubblico **VOC-ALS** (`dataset/VOC-ALS.xlsx - VO
 Il task è formulato come **classificazione multiclasse su 5 stadi clinici** definiti a partire dal primo item della scala **ALSFRS-R**:
 `0` Healthy Controls · `1` Non-Dysarthric · `2` Mild-Dysarthric · `3` Moderate-Dysarthric · `4` Severe-Dysarthric (classe fortemente minoritaria con soli 5 pazienti).
 
+---
 
-
-Pipeline e Metodologia
+**Pipeline e Metodologia**
 
 1. Pre-elaborazione audio ed esplorazione iniziale
 - Rimozione automatica dei silenzi iniziali e finali tramite `librosa.effects.trim` (`top_db=20`) e salvataggio del corpus normalizzato in `code/Vocali_trimmed/` con SoundFile.
 - Generazione di spettrogrammi STFT e Mel (128 bande, scala dB) organizzati per categoria vocale in `spettrogrammi/`.
-- Estrazione esplorativa di embedding tramite **VGGish** (Torch Hub) e proiezione con **PCA** / **t-SNE** per l'analisi preliminare dei cluster nello spazio delle feature.
 
 2. Estrazione feature multi-risoluzione (MRMF)
 - Applicazione della **Short-Time Fourier Transform (STFT)** su tre finestre temporali complementari (`1024`, `2048`, `4096` campioni).
@@ -41,7 +41,7 @@ Pipeline e Metodologia
 
 ---
 
-Risultati Sperimentali
+**Risultati Sperimentali**
 
 Confronto tra la configurazione baseline (**Prova 1**) e la configurazione con pesatura delle classi (**Prova 2**):
 
@@ -57,31 +57,15 @@ L'introduzione della pesatura inversa delle classi aumenta la loss media (per ef
 
 ---
 
-Tecnologie utilizzate
+**Tecnologie utilizzate**
 
 | Area | Tecnologie |
 | :--- | :--- |
 | **Linguaggio** | Python |
 | **Deep Learning & Architetture** | PyTorch, Causal Audio Transformer (CAT / ViT), CNN 2D, VGGish (Torch Hub) |
 | **Audio Signal Processing** | Librosa (STFT, Mel-Spectrogram, trimming), SoundFile |
-| **Data Analysis & Validazione** | pandas, NumPy, scikit-learn (Stratified Group K-Fold, PCA, t-SNE) |
+| **Data Analysis & Validazione** | pandas, NumPy, scikit-learn (Stratified Group K-Fold) |
 | **Visualizzazione** | Matplotlib |
 
 ---
 
-## Struttura della repository
-
-```text
-FVAB-SLA--Dysarthria/
-├── dataset/
-│   └── VOC-ALS.xlsx - VOC-ALS_Data.csv
-├── code/
-│   ├── analyse.py
-│   ├── Vocali/                 # registrazioni audio originali
-│   └── Vocali_trimmed/         # registrazioni prive dei silenzi
-├── spettrogrammi/
-│   ├── phonationA/ ... phonationU/
-│   └── rhythmPA/ rhythmTA/ rhythmKA/
-├── conversione.py              # conversione audio e spettrogrammi
-├── visualizza.py               # visualizzazione segnali e spettrogrammi
-└── README.md
